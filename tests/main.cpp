@@ -4,9 +4,12 @@
 #include "ulid.h"
 
 #include <algorithm>
+#include <functional>
+#include <optional>
 #include <random>
 #include <string>
 #include <thread>
+#include <vector>
 
 TEST_CASE("ulid::generate() generates a valid ULID")
 {
@@ -49,8 +52,7 @@ TEST_CASE("ULID round-trip")
 {
     const std::string ulid_str = ulid::generate().str();
     const auto ulid = ulid::from_str(ulid_str);
-    REQUIRE(ulid != std::nullopt);
-    REQUIRE(ulid->str() == ulid_str);
+    REQUIRE((ulid.has_value() && ulid->str() == ulid_str));
 }
 
 TEST_CASE("ULID generate into a pre-allocated buffer is null-terminated")
@@ -64,25 +66,11 @@ TEST_CASE("ULID generate into a pre-allocated buffer is null-terminated")
 TEST_CASE("ULID decodes to correct byte values")
 {
     const std::string ulid_str = "01GFBZE3YBBJX1DVTM13EXZ2X6";
-    const auto ulid = ulid::from_str(ulid_str).value();
+    const auto ulid = ulid::from_str(ulid_str);
     // Equivalent UUID of this ULID is 0183D7F7-0FCB-5CBA-16EF-5408DDDF8BA6
-    // check each byte individually
-    REQUIRE(ulid.bits[0] == 0x01);
-    REQUIRE(ulid.bits[1] == 0x83);
-    REQUIRE(ulid.bits[2] == 0xD7);
-    REQUIRE(ulid.bits[3] == 0xF7);
-    REQUIRE(ulid.bits[4] == 0x0F);
-    REQUIRE(ulid.bits[5] == 0xCB);
-    REQUIRE(ulid.bits[6] == 0x5C);
-    REQUIRE(ulid.bits[7] == 0xBA);
-    REQUIRE(ulid.bits[8] == 0x16);
-    REQUIRE(ulid.bits[9] == 0xEF);
-    REQUIRE(ulid.bits[10] == 0x54);
-    REQUIRE(ulid.bits[11] == 0x08);
-    REQUIRE(ulid.bits[12] == 0xDD);
-    REQUIRE(ulid.bits[13] == 0xDF);
-    REQUIRE(ulid.bits[14] == 0x8B);
-    REQUIRE(ulid.bits[15] == 0xA6);
+    const ulid::u8 expected[] = {
+        0x01, 0x83, 0xD7, 0xF7, 0x0F, 0xCB, 0x5C, 0xBA, 0x16, 0xEF, 0x54, 0x08, 0xDD, 0xDF, 0x8B, 0xA6};
+    REQUIRE((ulid.has_value() && std::equal(std::begin(expected), std::end(expected), ulid->bits)));
 }
 
 TEST_CASE("ULID generate using entropy from another source")
@@ -94,9 +82,12 @@ TEST_CASE("ULID generate using entropy from another source")
 
     const auto ulid_string = ulid::generate(entropy).str();
     // parse the generated ULID back into a ulid::ulid_t
-    std::optional<ulid::ulid_t> ulid = ulid::from_str(ulid_string);
-    REQUIRE(ulid != std::nullopt);
-    auto* bits = ulid->bits + 6; // skip the first 6 bytes (timestamp)
+    const std::optional<ulid::ulid_t> ulid = ulid::from_str(ulid_string);
+    REQUIRE(ulid.has_value());
+    if (!ulid) {
+        return;
+    }
+    const auto* bits = ulid->bits + 6; // skip the first 6 bytes (timestamp)
 
     // check that the last 10 bytes of the ULID match the entropy we provided
     REQUIRE(std::equal(bits, bits + 10, entropy));
