@@ -37,6 +37,14 @@ using u8 = uint8_t;
 using u32 = uint32_t;
 using u64 = uint64_t;
 
+// Apple clang ignores __restrict. It honors __restrict__.
+// MSVC only knows __restrict.
+#if defined(_MSC_VER)
+#define ULID_RESTRICT __restrict
+#else
+#define ULID_RESTRICT __restrict__
+#endif
+
 static u64 rng_seed()
 {
     const auto now = std::chrono::steady_clock::now();
@@ -88,7 +96,7 @@ static void ulid_create(u8* ulid_buffer)
     ulid_buffer[15] = num;
 }
 
-static void ulid_create(u8* ulid_buffer, const u8 (&entropy)[10])
+static void ulid_create(u8* ULID_RESTRICT ulid_buffer, const u8 (&entropy)[10])
 {
     using namespace std::chrono;
     const auto time_epoc = system_clock::now().time_since_epoch();
@@ -113,7 +121,7 @@ static void ulid_create(u8* ulid_buffer, const u8 (&entropy)[10])
     ulid_buffer[15] = entropy[9];
 }
 
-static void ulid_encode(const u8* __restrict ulid_data, u8* output)
+static void ulid_encode(const u8* ULID_RESTRICT ulid_data, u8* output)
 {
     constexpr char lookup[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -159,7 +167,7 @@ static constexpr u8 decode_char(char character)
     return lookup[character - '0'];
 }
 
-static void ulid_decode(const char* __restrict ulid_data, u8* output)
+static void ulid_decode(const char* ULID_RESTRICT ulid_data, u8* output)
 {
     output[0] = decode_char(ulid_data[0]) << 5 | decode_char(ulid_data[1]);
     ulid_data += 2;
