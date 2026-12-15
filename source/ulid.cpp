@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -39,10 +40,10 @@ using u64 = uint64_t;
 
 // Apple clang ignores __restrict. It honors __restrict__.
 // MSVC only knows __restrict.
-#if defined(_MSC_VER)
-#define ULID_RESTRICT __restrict
+#ifdef _MSC_VER
+#    define ULID_RESTRICT __restrict
 #else
-#define ULID_RESTRICT __restrict__
+#    define ULID_RESTRICT __restrict__
 #endif
 
 static u64 rng_seed()
