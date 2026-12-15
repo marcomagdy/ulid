@@ -46,7 +46,9 @@ using u64 = uint64_t;
 #    define ULID_RESTRICT __restrict__
 #endif
 
-static u64 rng_seed()
+namespace {
+
+u64 rng_seed()
 {
     const auto now = std::chrono::steady_clock::now();
     const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch());
@@ -54,8 +56,8 @@ static u64 rng_seed()
 }
 
 // xorshift64*
-static std::atomic<u64> state{rng_seed()};
-static u64 rng()
+std::atomic<u64> state{rng_seed()};
+u64 rng()
 {
     u64 expected = state.load(std::memory_order_relaxed);
     u64 number;
@@ -69,7 +71,7 @@ static u64 rng()
     return number * 0x2545F4914F6CDD1DULL;
 }
 
-static void ulid_create(u8* ulid_buffer)
+void ulid_create(u8* ulid_buffer)
 {
     using namespace std::chrono;
     const auto time_epoc = system_clock::now().time_since_epoch();
@@ -97,7 +99,7 @@ static void ulid_create(u8* ulid_buffer)
     ulid_buffer[15] = num;
 }
 
-static void ulid_create(u8* ULID_RESTRICT ulid_buffer, const u8 (&entropy)[10])
+void ulid_create(u8* ULID_RESTRICT ulid_buffer, const u8 (&entropy)[10])
 {
     using namespace std::chrono;
     const auto time_epoc = system_clock::now().time_since_epoch();
@@ -122,7 +124,7 @@ static void ulid_create(u8* ULID_RESTRICT ulid_buffer, const u8 (&entropy)[10])
     ulid_buffer[15] = entropy[9];
 }
 
-static void ulid_encode(const u8* ULID_RESTRICT ulid_data, u8* output)
+void ulid_encode(const u8* ULID_RESTRICT ulid_data, u8* output)
 {
     constexpr char lookup[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -146,7 +148,7 @@ static void ulid_encode(const u8* ULID_RESTRICT ulid_data, u8* output)
     }
 }
 
-static constexpr u8 decode_char(char character)
+constexpr u8 decode_char(char character)
 {
     // Table for decoding uppercase and lowercase base32 characters excluding I, L, O, U (i.e. Crockford's base32).
     // Other characters will decode to 0xff.
@@ -168,7 +170,7 @@ static constexpr u8 decode_char(char character)
     return lookup[character - '0'];
 }
 
-static void ulid_decode(const char* ULID_RESTRICT ulid_data, u8* output)
+void ulid_decode(const char* ULID_RESTRICT ulid_data, u8* output)
 {
     output[0] = decode_char(ulid_data[0]) << 5 | decode_char(ulid_data[1]);
     ulid_data += 2;
@@ -189,7 +191,7 @@ static void ulid_decode(const char* ULID_RESTRICT ulid_data, u8* output)
     }
 }
 
-static bool validate(std::string_view data)
+bool validate(std::string_view data)
 {
     if (data.size() != 26) {
         return false;
@@ -199,6 +201,8 @@ static bool validate(std::string_view data)
 
     return std::all_of(data.begin(), data.end(), is_decodable);
 }
+
+} // namespace
 
 namespace ulid {
 
