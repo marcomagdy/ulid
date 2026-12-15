@@ -16,31 +16,31 @@ TEST_CASE("ulid::generate() generates a valid ULID")
 
 TEST_CASE("Invalid ULID does not parse")
 {
-    std::string invalid_ulid = "01B3EAF48P97LF8X1ANX1BMA6X"; // contains invalid character 'L'
+    const std::string invalid_ulid = "01B3EAF48P97LF8X1ANX1BMA6X"; // contains invalid character 'L'
     REQUIRE(ulid::from_str(invalid_ulid) == std::nullopt);
 }
 
 TEST_CASE("ULID with lowercase characters parses successfully")
 {
-    std::string lowercase_ulid = "01b3eaf48p97mf8x1anx1bma6x";
+    const std::string lowercase_ulid = "01b3eaf48p97mf8x1anx1bma6x";
     REQUIRE(ulid::from_str(lowercase_ulid) != std::nullopt);
 }
 
 TEST_CASE("ULID with mixed-case characters parses successfully")
 {
-    std::string lowercase_ulid = "01b3eaF48P97MF8X1anx1bma6x";
+    const std::string lowercase_ulid = "01b3eaF48P97MF8X1anx1bma6x";
     REQUIRE(ulid::from_str(lowercase_ulid) != std::nullopt);
 }
 
 TEST_CASE("ULID with invalid length does not parse")
 {
-    std::string invalid_ulid = "01b3eaf48p97mf";
+    const std::string invalid_ulid = "01b3eaf48p97mf";
     REQUIRE(ulid::from_str(invalid_ulid) == std::nullopt);
 }
 
 TEST_CASE("ULID with extra characters does not parse")
 {
-    std::string invalid_ulid = "01B3EAF48P97KF8X1ANX1BMA6XN0PE";
+    const std::string invalid_ulid = "01B3EAF48P97KF8X1ANX1BMA6XN0PE";
     REQUIRE(ulid::from_str(invalid_ulid) == std::nullopt);
 }
 
@@ -63,7 +63,7 @@ TEST_CASE("ULID generate into a pre-allocated buffer is null-terminated")
 
 TEST_CASE("ULID decodes to correct byte values")
 {
-    std::string ulid_str = "01GFBZE3YBBJX1DVTM13EXZ2X6";
+    const std::string ulid_str = "01GFBZE3YBBJX1DVTM13EXZ2X6";
     const auto ulid = ulid::from_str(ulid_str).value();
     // Equivalent UUID of this ULID is 0183D7F7-0FCB-5CBA-16EF-5408DDDF8BA6
     // check each byte individually
