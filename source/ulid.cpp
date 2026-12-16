@@ -33,6 +33,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
+#include <new> // IWYU pragma: keep. Only used where the library has hardware_destructive_interference_size.
 #include <optional>
 #include <string>
 #include <string_view>
