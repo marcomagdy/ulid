@@ -8,7 +8,7 @@ Lightweight [`ulid`](https://github.com/ulid/spec) implementation in C++ suitabl
 1. No dynamic allocations, unless you ask for a `std::string`
 1. No C++ Exceptions
 1. Thread-safe and lock-free: each thread has its own random number generator, so generation scales with threads
-1. Fast: 35 million ULIDs per second per thread on macOS, measured on a MacBook Pro M1 Max
+1. Fast: 58 million ULIDs per second per thread on Linux with a 1000 Hz kernel, measured on a MacBook Pro M1 Max
 1. Generates ULIDs faster than Rust's [`ulid`](https://crates.io/crates/ulid) crate (see [Performance](#performance))
 
 ## Installation
@@ -60,43 +60,26 @@ Nanoseconds per operation, lower is better. Bold marks the fastest, including ti
 
 **Linux, GCC 14**
 
-| Operation                     |  libulid | ulid-c (monotonic) | ulid-c (relaxed) | Rust `ulid` |
-|-------------------------------|---------:|-------------------:|-----------------:|------------:|
-| Generate into a buffer        |       17 |             **13** |               32 |          45 |
-| Generate, 4 threads           |      4.9 |            **3.5** |              8.5 |          12 |
-| Encode into a buffer          |  **5.5** |                8.7 |              8.7 |         8.3 |
-| Decode a valid string         |       14 |                 17 |               17 |      **10** |
-| Reject, bad last character    | **10.2** |           **10.5** |         **10.5** |        10.6 |
-| Reject, bad second character  |       10 |            **1.6** |          **1.6** |     **1.6** |
-
-**Linux, clang 15**
-
 | Operation                     | libulid | ulid-c (monotonic) | ulid-c (relaxed) | Rust `ulid` |
 |-------------------------------|--------:|-------------------:|-----------------:|------------:|
-| Generate into a buffer        |      20 |             **13** |               28 |          45 |
-| Generate, 4 threads           |     5.7 |            **3.5** |              7.3 |          12 |
-| Encode into a buffer          | **6.8** |                8.7 |              8.7 |         8.3 |
-| Decode a valid string         | **9.5** |                 14 |               14 |         9.9 |
-| Reject, bad last character    |     9.1 |            **5.9** |          **5.9** |          10 |
-| Reject, bad second character  |     9.2 |            **1.6** |          **1.6** |     **1.6** |
+| Generate into a buffer        |      17 |             **13** |               32 |          45 |
+| Generate, 4 threads           |     4.8 |            **3.5** |              8.5 |          12 |
+| Encode into a buffer          | **5.4** |                8.6 |              8.6 |         8.1 |
+| Decode a valid string         | **9.0** |                 16 |               16 |         9.7 |
+| Reject, bad last character    | **6.5** |                 10 |               10 |         9.9 |
+| Reject, bad second character  | **1.6** |            **1.6** |          **1.6** |     **1.6** |
 
-**macOS, Apple clang 21**
+Setup: 4-CPU arm64 Docker VM on a MacBook Pro M1 Max, December 2026. One harness timed all three libraries: C and C++
+at `-O3`, Rust with the default release profile (rustc 1.100), no link-time optimization. Each figure is the median of
+41 trials, averaged over two runs. Threaded rows are wall time per ULID.
 
-| Operation                     | libulid | ulid-c (monotonic) | ulid-c (relaxed) | Rust `ulid` |
-|-------------------------------|--------:|-------------------:|-----------------:|------------:|
-| Generate into a buffer        |      28 |             **22** |               30 |          40 |
-| Generate, 4 threads           |     7.5 |            **6.2** |              8.3 |          11 |
-| Encode into a buffer          | **7.9** |                8.4 |              8.4 |          11 |
-| Decode a valid string         | **9.8** |                 14 |               14 |     **9.7** |
-| Reject, bad last character    |      10 |            **5.8** |          **5.8** |         9.7 |
-| Reject, bad second character  |      10 |            **1.6** |          **1.6** |         1.7 |
+Results depend on the platform:
 
-Setup: MacBook Pro M1 Max, December 2026. Linux ran in a 4-CPU arm64 Docker VM on the same machine. One harness timed
-all three libraries: C and C++ at `-O3`, Rust with the default release profile (rustc 1.100), no link-time optimization.
-Each figure is the median of 41 trials, averaged over at least two runs. Threaded rows are wall time per ULID.
-
-The Linux kernel ticked at 1000 Hz. On kernels with a slower tick, libulid switches to a more precise clock to keep
-timestamps accurate, and generating takes about 40 ns.
+- **Kernel tick:** the kernel here ticked at 1000 Hz. On kernels with a slower tick, libulid switches to a more precise
+  clock to keep timestamps accurate, and generating takes about 40 ns.
+- **Compiler:** with clang 15, decoding a valid string takes libulid 10.7 ns, behind Rust's 9.7. Rejecting a bad last
+  character takes 12 ns, behind ulid-c's 5.8.
+- **macOS:** generating takes 28 ns.
 
 The libraries don't all do the same work:
 
@@ -105,5 +88,5 @@ The libraries don't all do the same work:
   random bits for every ULID, as libulid does. The mode only affects generation.
 - **Randomness:** libulid uses xorshift64\*, which is fast but predictable. Don't use its ULIDs where they must be hard
   to guess.
-- **Validation:** libulid always checks all 26 characters. The others stop at the first bad one. libulid and ulid-c
-  reject strings that overflow 128 bits, as the spec requires. The Rust crate accepts them.
+- **Validation:** libulid and ulid-c reject strings that overflow 128 bits, as the spec requires. The Rust crate accepts
+  them.

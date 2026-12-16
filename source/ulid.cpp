@@ -227,37 +227,50 @@ constexpr std::array<u8, 256> make_decode_table()
 
 constexpr std::array<u8, 256> DECODE_TABLE = make_decode_table();
 
-// Validate and decode in one pass. False on any bad char; output is then garbage.
+void store_big_endian(u64 value, u8* output)
+{
+    for (int i = 0; i < 8; ++i) {
+        output[i] = static_cast<u8>(value >> (56 - 8 * i));
+    }
+}
+
+// Validate and decode in one pass. False at the first bad char; output is then untouched.
 bool ulid_decode(std::string_view ulid_data, u8* output)
 {
-    u8 decoded[26];
-    u8 seen = 0;
-    for (int i = 0; i < 26; ++i) {
-        decoded[i] = DECODE_TABLE[static_cast<u8>(ulid_data[i])];
-        seen |= decoded[i];
-    }
-    // Valid values fit in 5 bits. INVALID_CHAR sets the top 3.
-    if (seen & 0xE0) {
-        return false;
-    }
     // 26 chars hold 130 bits. The spec requires rejecting anything that overflows 128.
-    if (decoded[0] > 7) {
+    // This also rejects INVALID_CHAR.
+    const u8 first = DECODE_TABLE[static_cast<u8>(ulid_data[0])];
+    if (first > 7) {
         return false;
     }
 
-    output[0] = decoded[0] << 5 | decoded[1];
-    const u8* group = decoded + 2;
-    output += 1;
-
-    for (int i = 0; i < 3; ++i) {
-        output[0] = (group[0] << 3) | (group[1] >> 2);
-        output[1] = (group[1] << 6) | (group[2] << 1) | (group[3] >> 4);
-        output[2] = (group[3] << 4) | (group[4] >> 1);
-        output[3] = (group[4] << 7) | (group[5] << 2) | (group[6] >> 3);
-        output[4] = (group[6] << 5) | group[7];
-        output += 5;
-        group += 8;
+    // Accumulate in registers, not in a byte array. GCC generates much slower code for the array.
+    u64 high = first; // chars 0-12, 63 bits
+    for (int i = 1; i < 13; ++i) {
+        const u8 value = DECODE_TABLE[static_cast<u8>(ulid_data[i])];
+        if (value == INVALID_CHAR) {
+            return false;
+        }
+        high = high << 5 | value;
     }
+
+    // Char 13 straddles the halves: 1 bit goes high, 4 go low.
+    const u8 middle = DECODE_TABLE[static_cast<u8>(ulid_data[13])];
+    if (middle == INVALID_CHAR) {
+        return false;
+    }
+
+    u64 low = middle; // chars 13-25. The top bit of char 13 shifts out.
+    for (int i = 14; i < 26; ++i) {
+        const u8 value = DECODE_TABLE[static_cast<u8>(ulid_data[i])];
+        if (value == INVALID_CHAR) {
+            return false;
+        }
+        low = low << 5 | value;
+    }
+
+    store_big_endian(high << 1 | middle >> 4, output);
+    store_big_endian(low, output + 8);
     return true;
 }
 
