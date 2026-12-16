@@ -17,6 +17,27 @@
 #include <utility>
 #include <vector>
 
+namespace {
+
+// True if second is first plus one, as 128-bit numbers.
+bool is_next(ulid::ulid_t first, const ulid::ulid_t& second)
+{
+    for (int pos = 15; pos >= 0 && ++first.bits[pos] == 0; --pos) {
+    }
+    return std::equal(std::begin(first.bits), std::end(first.bits), second.bits);
+}
+
+ulid::ulid_t generate_via_text()
+{
+    char buffer[27];
+    ulid::generate(buffer);
+    const auto parsed = ulid::from_str(buffer);
+    REQUIRE(parsed.has_value());
+    return parsed.value_or(ulid::ulid_t{});
+}
+
+} // namespace
+
 TEST_CASE("ulid::generate() generates a valid ULID")
 {
     const auto ulid = ulid::generate();
@@ -154,12 +175,26 @@ TEST_CASE("ULIDs in the same millisecond differ by one")
             continue;
         }
         found = true;
-        auto expected = first;
-        for (int pos = 15; pos >= 0 && ++expected.bits[pos] == 0; --pos) {
-        }
-        REQUIRE(std::equal(std::begin(expected.bits), std::end(expected.bits), second.bits));
+        REQUIRE(is_next(first, second));
     }
     REQUIRE(found);
+}
+
+TEST_CASE("Text and binary generation agree on every increment")
+{
+    // Long runs of text generation, so that carries reach past the last character, with binary
+    // generation mixed in. Within a millisecond each ULID must be the previous one plus one.
+    auto previous = ulid::generate();
+    int increments = 0;
+    for (int i = 0; i < 100000; ++i) {
+        const auto current = i % 100 < 10 ? ulid::generate() : generate_via_text();
+        if (std::equal(previous.bits, previous.bits + 6, current.bits)) {
+            REQUIRE(is_next(previous, current));
+            ++increments;
+        }
+        previous = current;
+    }
+    REQUIRE(increments > 1000);
 }
 
 TEST_CASE("Each millisecond starts from fresh random bits")

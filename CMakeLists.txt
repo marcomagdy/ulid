@@ -12,7 +12,7 @@ if (BUILD_TESTING)
 endif()
 
 if (ENABLE_SANITIZERS)
-    target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=address,undefined)
+    target_compile_options(${PROJECT_NAME} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined)
     target_link_options(${PROJECT_NAME} PUBLIC "-fsanitize=address,undefined")
 endif()
 

@@ -11,7 +11,7 @@ target_link_libraries(${PROJECT_NAME}-test PRIVATE ${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME}-test PRIVATE doctest::doctest)
 
 if (ENABLE_SANITIZERS)
-    target_compile_options(${PROJECT_NAME}-test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(${PROJECT_NAME}-test PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined)
     target_link_options(${PROJECT_NAME}-test PUBLIC "-fsanitize=address,undefined")
 endif()
 

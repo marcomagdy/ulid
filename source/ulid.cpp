@@ -32,11 +32,15 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <ctime>
 #include <new> // IWYU pragma: keep. Only used where the library has hardware_destructive_interference_size.
 #include <optional>
 #include <string>
 #include <string_view>
+#ifdef __APPLE__
+#    include <sys/time.h>
+#endif
 
 using u8 = uint8_t;
 using u64 = uint64_t;
@@ -96,15 +100,30 @@ u64 rng(u64& state)
 }
 
 // One per thread. No sharing, no contention.
-// Fills whole cache lines. macOS packs small thread-locals from different threads next to
-// each other, and the resulting false sharing kills scaling.
-struct alignas(CACHE_LINE_SIZE) generator_state {
+// The padding keeps other threads' data off these cache lines. macOS packs small thread-locals
+// from different threads next to each other, and the resulting false sharing kills scaling.
+// Don't use alignas(CACHE_LINE_SIZE) instead: macOS doesn't honor it on thread-locals, and
+// accessing a misaligned object is undefined behavior.
+struct generator_state {
+    char padding_before[CACHE_LINE_SIZE];
     u64 rng_state = rng_seed();
     // The last ULID generated, as a 128-bit number: 48 bits of timestamp, then 80 random bits.
     // The random bits start out random in case the clock reads zero, as it can without an RTC.
     u64 high = rng(rng_state) >> 48;
     u64 low = rng(rng_state);
+    // The text of a recent ULID without its last character, and the bits that text encodes.
+    // Starts out matching no ULID: text_low never has its top 5 bits set.
+    u64 text_high = 0;
+    u64 text_low = ~u64{0};
+    char text[25];
+    char padding_after[CACHE_LINE_SIZE];
 };
+
+generator_state& this_thread_generator()
+{
+    thread_local generator_state state;
+    return state;
+}
 
 // <ctime> provides the POSIX clock API, but clang-tidy wants the private glibc headers.
 // NOLINTBEGIN(misc-include-cleaner)
@@ -131,6 +150,13 @@ u64 timestamp_ms()
         return static_cast<u64>(now.tv_sec) * 1000 + static_cast<u64>(now.tv_nsec) / 1000000;
     }
 #endif
+#ifdef __APPLE__
+    // Nearly twice as fast as system_clock, which spends its time on nanoseconds we don't need.
+    timeval now;
+    if (gettimeofday(&now, nullptr) == 0) {
+        return static_cast<u64>(now.tv_sec) * 1000 + static_cast<u64>(now.tv_usec) / 1000;
+    }
+#endif
     using namespace std::chrono;
     return static_cast<u64>(duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count());
 }
@@ -143,10 +169,9 @@ void store_big_endian(u64 value, u8* output)
     }
 }
 
-// Each ULID is greater than the thread's previous one.
-void ulid_create(u8* ulid_buffer)
+// Advance to the thread's next ULID, which is greater than its previous one.
+void advance(generator_state& state)
 {
-    thread_local generator_state state;
     const u64 timestamp = timestamp_ms();
 
     if (timestamp > state.high >> 16) {
@@ -160,7 +185,12 @@ void ulid_create(u8* ulid_buffer)
         ++state.low;
         state.high += state.low == 0 ? 1 : 0;
     }
+}
 
+void ulid_create(u8* ulid_buffer)
+{
+    generator_state& state = this_thread_generator();
+    advance(state);
     store_big_endian(state.high, ulid_buffer);
     store_big_endian(state.low, ulid_buffer + 8);
 }
@@ -188,9 +218,12 @@ void ulid_create(u8* ULID_RESTRICT ulid_buffer, const u8 (&entropy)[10])
     ulid_buffer[15] = entropy[9];
 }
 
+// Crockford's base32.
+constexpr char ALPHABET[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
 void ulid_encode(const u8* ULID_RESTRICT ulid_data, u8* output)
 {
-    constexpr char lookup[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    const auto& lookup = ALPHABET;
 
     output[0] = lookup[ulid_data[0] >> 5 & 7]; // bits[7,6,5]
     output[1] = lookup[ulid_data[0] & 31];     // bits[4,3,2,1,0]
@@ -212,19 +245,41 @@ void ulid_encode(const u8* ULID_RESTRICT ulid_data, u8* output)
     }
 }
 
+// Generate straight to text. The last character holds the low 5 bits, so within a millisecond
+// 31 of 32 increments change nothing else. Reuse the other characters instead of encoding again.
+void ulid_create_text(char (&output)[27])
+{
+    generator_state& state = this_thread_generator();
+    advance(state);
+
+    if (state.text_low == state.low >> 5 && state.text_high == state.high) {
+        std::memcpy(output, state.text, 25);
+        output[25] = ALPHABET[state.low & 31];
+    }
+    else {
+        u8 bits[16];
+        store_big_endian(state.high, bits);
+        store_big_endian(state.low, bits + 8);
+        ulid_encode(bits, reinterpret_cast<u8*>(output));
+        std::memcpy(state.text, output, 25);
+        state.text_high = state.high;
+        state.text_low = state.low >> 5;
+    }
+    output[26] = '\0';
+}
+
 constexpr u8 INVALID_CHAR = 0xFF;
 
 // Crockford's base32, either case. I, L, O and U are invalid.
 // One entry per byte, so any char indexes safely.
 constexpr std::array<u8, 256> make_decode_table()
 {
-    constexpr char alphabet[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     std::array<u8, 256> table{};
     for (auto& entry : table) {
         entry = INVALID_CHAR;
     }
     for (u8 value = 0; value < 32; ++value) {
-        const auto upper = static_cast<u8>(alphabet[value]);
+        const auto upper = static_cast<u8>(ALPHABET[value]);
         table[upper] = value;
         if (upper >= 'A') {
             table[upper | 0x20] = value; // lowercase
@@ -308,9 +363,7 @@ ulid_t generate(const u8 (&entropy)[10])
 
 void generate(char (&output)[27])
 {
-    ulid_t out;
-    ulid_create(out.bits);
-    out.str(output);
+    ulid_create_text(output);
 }
 
 std::optional<ulid_t> from_str(std::string_view ulid_string)
