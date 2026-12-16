@@ -94,9 +94,6 @@ rows are wall time per ULID.
 
 Results depend on the platform:
 
-- **Kernel tick:** most of the lead in generating comes from reading a cheaper clock, which libulid uses only when the
-  kernel ticks at 1000 Hz or faster, as it did here. On slower kernels it switches to a more precise clock to keep
-  timestamps accurate. Generating then takes about 33 ns, just ahead of `Generator`.
 - **Compiler:** with clang 15, decoding a valid string takes libulid 10.7 ns, behind Rust's 9.7.
 - **macOS:** generating takes 24 ns.
 
@@ -105,5 +102,5 @@ The libraries don't all do the same work:
 - **Sort order:** libulid and `Generator` keep ULIDs from the same millisecond in order: per thread in libulid, per
   generator in Rust. `Ulid::generate()` leaves them in no particular order.
 - **Randomness:** libulid uses xorshift64\*, which is fast but predictable. Don't use its ULIDs where they must be hard
-  to guess. Rust's crate uses a cryptographic generator by default.
+  to guess.
 - **Validation:** libulid rejects strings that overflow 128 bits, as the spec requires. The Rust crate accepts them.
