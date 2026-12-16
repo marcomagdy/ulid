@@ -39,6 +39,12 @@ struct ulid_t {
      * Serialize the ULID bits into a string.
      */
     std::string str() const;
+
+    /**
+     * Serialize the ULID bits into the provided buffer (26 characters) and null terminate it.
+     * Does not allocate.
+     */
+    void str(char (&output)[27]) const;
 };
 
 /**

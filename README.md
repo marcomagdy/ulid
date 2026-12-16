@@ -5,10 +5,11 @@
 
 Lightweight [`ulid`](https://github.com/ulid/spec) implementation in C++ suitable for embedded environments:
 
-1. No dynamic allocations
+1. No dynamic allocations, unless you ask for a `std::string`
 1. No C++ Exceptions
 1. Thread-safe and lock-free: each thread has its own random number generator, so generation scales with threads
-1. Faster than Rust's [`ulid`](https://crates.io/crates/ulid) crate (see [Performance](#performance))
+1. Fast: 35 million ULIDs per second per thread on macOS, measured on a MacBook Pro M1 Max
+1. Generates ULIDs faster than Rust's [`ulid`](https://crates.io/crates/ulid) crate (see [Performance](#performance))
 
 ## Installation
 
@@ -38,6 +39,14 @@ Simple API:
   std::string unique = ulid::generate().str();
 ```
 
+Encode an existing ULID, with or without allocating:
+```cpp
+  ulid::ulid_t id = ulid::generate();
+  char buffer[27];
+  id.str(buffer);               // no allocation, null-terminated
+  std::string text = id.str();  // allocates
+```
+
 Decode a ULID string back to bytes:
 ```cpp
   const char some_ulid[] = "01GF428XRREWQWJHXRRGNN99NV";
@@ -46,25 +55,55 @@ Decode a ULID string back to bytes:
 
 ## Performance
 
-Compared with [`ulid`](https://crates.io/crates/ulid) 3.0.0, the most popular Rust crate for ULIDs.
-Nanoseconds per operation, lower is better.
+Compared with [`ulid-c`](https://github.com/skeeto/ulid-c) and Rust's [`ulid`](https://crates.io/crates/ulid) 3.0.0.
+Nanoseconds per operation, lower is better. Bold marks the fastest, including ties within 3%.
 
-| Operation                           | libulid | Rust `ulid` |
-|-------------------------------------|--------:|------------:|
-| Generate (binary)                   |  **38** |          57 |
-| Generate into a string buffer       |  **44** |          56 |
-| Generate, 4 threads (wall time/ID)  |  **10** |          13 |
-| Encode to string                    |  **21** |          29 |
-| Decode a valid string               |  **13** |          15 |
-| Reject an invalid string            |     8.3 |         8.5 |
+**Linux, GCC 14**
 
-Setup: clang 18 at `-O3` against rustc 1.97 in release mode, on a 4-core Intel Xeon (2.1 GHz) VM, December 2026.
-C++ used Google Benchmark, Rust used Criterion, and the threaded test used the same hand-written loop in both.
-About 29 ns of each generate is reading the system clock.
+| Operation                     |  libulid | ulid-c (monotonic) | ulid-c (relaxed) | Rust `ulid` |
+|-------------------------------|---------:|-------------------:|-----------------:|------------:|
+| Generate into a buffer        |       17 |             **13** |               32 |          45 |
+| Generate, 4 threads           |      4.9 |            **3.5** |              8.5 |          12 |
+| Encode into a buffer          |  **5.5** |                8.7 |              8.7 |         8.3 |
+| Decode a valid string         |       14 |                 17 |               17 |      **10** |
+| Reject, bad last character    | **10.2** |           **10.5** |         **10.5** |        10.6 |
+| Reject, bad second character  |       10 |            **1.6** |          **1.6** |     **1.6** |
 
-Caveats:
+**Linux, clang 15**
 
-- Built with GCC 13, decoding is slower (about 22 ns), and Rust wins that row.
-- The Rust crate uses a cryptographically secure random number generator (ChaCha). libulid uses xorshift64\*, which is
-  fast but predictable. Don't use libulid's ULIDs where they must be hard to guess.
+| Operation                     | libulid | ulid-c (monotonic) | ulid-c (relaxed) | Rust `ulid` |
+|-------------------------------|--------:|-------------------:|-----------------:|------------:|
+| Generate into a buffer        |      20 |             **13** |               28 |          45 |
+| Generate, 4 threads           |     5.7 |            **3.5** |              7.3 |          12 |
+| Encode into a buffer          | **6.8** |                8.7 |              8.7 |         8.3 |
+| Decode a valid string         | **9.5** |                 14 |               14 |         9.9 |
+| Reject, bad last character    |     9.1 |            **5.9** |          **5.9** |          10 |
+| Reject, bad second character  |     9.2 |            **1.6** |          **1.6** |     **1.6** |
 
+**macOS, Apple clang 21**
+
+| Operation                     | libulid | ulid-c (monotonic) | ulid-c (relaxed) | Rust `ulid` |
+|-------------------------------|--------:|-------------------:|-----------------:|------------:|
+| Generate into a buffer        |      28 |             **22** |               30 |          40 |
+| Generate, 4 threads           |     7.5 |            **6.2** |              8.3 |          11 |
+| Encode into a buffer          | **7.9** |                8.4 |              8.4 |          11 |
+| Decode a valid string         | **9.8** |                 14 |               14 |     **9.7** |
+| Reject, bad last character    |      10 |            **5.8** |          **5.8** |         9.7 |
+| Reject, bad second character  |      10 |            **1.6** |          **1.6** |         1.7 |
+
+Setup: MacBook Pro M1 Max, December 2026. Linux ran in a 4-CPU arm64 Docker VM on the same machine. One harness timed
+all three libraries: C and C++ at `-O3`, Rust with the default release profile (rustc 1.100), no link-time optimization.
+Each figure is the median of 41 trials, averaged over at least two runs. Threaded rows are wall time per ULID.
+
+The Linux kernel ticked at 1000 Hz. On kernels with a slower tick, libulid switches to a more precise clock to keep
+timestamps accurate, and generating takes about 40 ns.
+
+The libraries don't all do the same work:
+
+- **Sort order:** ulid-c's default monotonic mode increments the previous ULID within the same millisecond, as the ULID
+  spec describes. That keeps ULIDs in order and is faster. libulid has no such mode. ulid-c's relaxed mode draws fresh
+  random bits for every ULID, as libulid does. The mode only affects generation.
+- **Randomness:** libulid uses xorshift64\*, which is fast but predictable. Don't use its ULIDs where they must be hard
+  to guess.
+- **Validation:** libulid always checks all 26 characters. The others stop at the first bad one. libulid and ulid-c
+  reject strings that overflow 128 bits, as the spec requires. The Rust crate accepts them.

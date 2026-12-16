@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <random>
 #include <string>
@@ -48,6 +49,33 @@ TEST_CASE("ULID with extra characters does not parse")
 {
     const std::string invalid_ulid = "01B3EAF48P97KF8X1ANX1BMA6XN0PE";
     REQUIRE(ulid::from_str(invalid_ulid) == std::nullopt);
+}
+
+TEST_CASE("ulid_t::str() into a buffer matches the std::string overload")
+{
+    for (int i = 0; i < 100; ++i) {
+        const auto ulid = ulid::generate();
+        char buffer[27];
+        std::fill(std::begin(buffer), std::end(buffer), 'x');
+        ulid.str(buffer);
+        REQUIRE(buffer[26] == '\0');
+        REQUIRE(std::string(buffer) == ulid.str());
+    }
+}
+
+TEST_CASE("Largest valid ULID parses successfully")
+{
+    const std::string max_ulid = "7ZZZZZZZZZZZZZZZZZZZZZZZZZ";
+    const auto ulid = ulid::from_str(max_ulid);
+    REQUIRE((ulid.has_value() && ulid->str() == max_ulid));
+}
+
+TEST_CASE("ULID that overflows 128 bits does not parse")
+{
+    REQUIRE(ulid::from_str("80000000000000000000000000") == std::nullopt);
+    REQUIRE(ulid::from_str("8ZZZZZZZZZZZZZZZZZZZZZZZZZ") == std::nullopt);
+    REQUIRE(ulid::from_str("ZZZZZZZZZZZZZZZZZZZZZZZZZZ") == std::nullopt);
+    REQUIRE(ulid::from_str("zzzzzzzzzzzzzzzzzzzzzzzzzz") == std::nullopt);
 }
 
 // ULID round-trip test (encode -> decode -> encode)

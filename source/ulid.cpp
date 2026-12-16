@@ -30,7 +30,10 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <ctime>
+#include <new>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -68,21 +71,69 @@ u64 rng_seed()
     return seed != 0 ? seed : 1;
 }
 
+// How far apart to keep data written by different threads. The compiler picks this for the target.
+#ifdef __cpp_lib_hardware_interference_size
+// GCC warns that the value varies with tuning flags. That only matters in a public ABI; this is private.
+#    if defined(__GNUC__) && !defined(__clang__)
+#        pragma GCC diagnostic push
+#        pragma GCC diagnostic ignored "-Winterference-size"
+#    endif
+constexpr std::size_t CACHE_LINE_SIZE = std::hardware_destructive_interference_size;
+#    if defined(__GNUC__) && !defined(__clang__)
+#        pragma GCC diagnostic pop
+#    endif
+#else
+// Older standard libraries lack it. 128 covers Apple silicon and x86 adjacent-line prefetch.
+constexpr std::size_t CACHE_LINE_SIZE = 128;
+#endif
+
+// Fills whole cache lines. macOS packs small thread-locals from different threads next to
+// each other, and the resulting false sharing kills scaling.
+struct alignas(CACHE_LINE_SIZE) rng_state {
+    u64 value;
+};
+
 // xorshift64*. One state per thread. No sharing, no contention.
 u64 rng()
 {
-    thread_local u64 state = rng_seed();
+    thread_local rng_state slot{rng_seed()};
+    u64& state = slot.value;
     state ^= state >> 12;
     state ^= state << 25;
     state ^= state >> 27;
     return state * 0x2545F4914F6CDD1DULL;
 }
 
+#ifdef CLOCK_REALTIME_COARSE
+clockid_t pick_clock()
+{
+    // Linux. The coarse clock is much cheaper than the precise one, but it only advances on the
+    // kernel tick (CONFIG_HZ). Timestamps would lag by up to 4 ms at 250 Hz, or 10 ms at 100 Hz,
+    // so use it only if the kernel ticks at 1000 Hz or faster.
+    timespec tick;
+    const bool fine_enough = clock_getres(CLOCK_REALTIME_COARSE, &tick) == 0 && tick.tv_sec == 0 &&
+                             tick.tv_nsec <= 1000000;
+    return fine_enough ? CLOCK_REALTIME_COARSE : CLOCK_REALTIME;
+}
+#endif
+
+// Milliseconds since the Unix epoch.
+u64 timestamp_ms()
+{
+#ifdef CLOCK_REALTIME_COARSE
+    static const clockid_t clock_id = pick_clock();
+    timespec now;
+    if (clock_gettime(clock_id, &now) == 0) {
+        return static_cast<u64>(now.tv_sec) * 1000 + static_cast<u64>(now.tv_nsec) / 1000000;
+    }
+#endif
+    using namespace std::chrono;
+    return static_cast<u64>(duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count());
+}
+
 void ulid_create(u8* ulid_buffer)
 {
-    using namespace std::chrono;
-    const auto time_epoc = system_clock::now().time_since_epoch();
-    const auto timestamp = duration_cast<std::chrono::milliseconds>(time_epoc).count();
+    const u64 timestamp = timestamp_ms();
 
     ulid_buffer[0] = timestamp >> 40;
     ulid_buffer[1] = timestamp >> 32;
@@ -108,9 +159,7 @@ void ulid_create(u8* ulid_buffer)
 
 void ulid_create(u8* ULID_RESTRICT ulid_buffer, const u8 (&entropy)[10])
 {
-    using namespace std::chrono;
-    const auto time_epoc = system_clock::now().time_since_epoch();
-    const auto timestamp = duration_cast<std::chrono::milliseconds>(time_epoc).count();
+    const u64 timestamp = timestamp_ms();
 
     ulid_buffer[0] = timestamp >> 40;
     ulid_buffer[1] = timestamp >> 32;
@@ -191,6 +240,10 @@ bool ulid_decode(std::string_view ulid_data, u8* output)
     if (seen & 0xE0) {
         return false;
     }
+    // 26 chars hold 130 bits. The spec requires rejecting anything that overflows 128.
+    if (decoded[0] > 7) {
+        return false;
+    }
 
     output[0] = decoded[0] << 5 | decoded[1];
     const u8* group = decoded + 2;
@@ -219,6 +272,12 @@ std::string ulid_t::str() const
     return {reinterpret_cast<const char*>(output), 26};
 }
 
+void ulid_t::str(char (&output)[27]) const
+{
+    ulid_encode(bits, reinterpret_cast<u8*>(output));
+    output[26] = '\0';
+}
+
 ulid_t generate()
 {
     ulid_t out;
@@ -237,8 +296,7 @@ void generate(char (&output)[27])
 {
     ulid_t out;
     ulid_create(out.bits);
-    ulid_encode(out.bits, reinterpret_cast<u8*>(output));
-    output[26] = '\0';
+    out.str(output);
 }
 
 std::optional<ulid_t> from_str(std::string_view ulid_string)
