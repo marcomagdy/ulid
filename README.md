@@ -18,7 +18,21 @@ Lightweight [`ulid`](https://github.com/ulid/spec) implementation in C++ suitabl
 - You can also build it from source and install it via CMake.
 
 ```shell
-$ cmake -B build -DCMAKE_BUILD_TYPE=Release
+$ cmake --workflow release   # configure, build and test
+$ cmake --install build/release
+```
+
+For development, the `debug` preset turns on the address and undefined behavior sanitizers:
+
+```shell
+$ cmake --workflow debug
+```
+
+These commands need CMake 3.31 or newer. On 3.25 to 3.30, write `--workflow --preset release` instead. With an older
+version, run:
+
+```shell
+$ cmake -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_SANITIZERS=OFF
 $ cmake --build build
 $ cmake --install build
 ```

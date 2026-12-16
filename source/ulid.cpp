@@ -33,7 +33,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
-#include <new>
 #include <optional>
 #include <string>
 #include <string_view>
