@@ -119,3 +119,29 @@ TEST_CASE("ULID random number generation is thread-safe")
     std::sort(all_ulids.begin(), all_ulids.end());
     REQUIRE(std::adjacent_find(all_ulids.begin(), all_ulids.end()) == all_ulids.end());
 }
+
+TEST_CASE("Threads started together generate distinct ULIDs")
+{
+    constexpr int thread_count = 16;
+    constexpr int per_thread = 100;
+    std::vector<std::vector<std::string>> results(thread_count);
+    std::vector<std::thread> threads;
+    threads.reserve(thread_count);
+    for (auto& result : results) {
+        threads.emplace_back([&result]() {
+            for (int i = 0; i < per_thread; i++) {
+                result.emplace_back(ulid::generate().str());
+            }
+        });
+    }
+    for (auto& thread : threads) {
+        thread.join();
+    }
+
+    std::vector<std::string> all_ulids;
+    for (const auto& result : results) {
+        all_ulids.insert(all_ulids.end(), result.begin(), result.end());
+    }
+    std::sort(all_ulids.begin(), all_ulids.end());
+    REQUIRE(std::adjacent_find(all_ulids.begin(), all_ulids.end()) == all_ulids.end());
+}

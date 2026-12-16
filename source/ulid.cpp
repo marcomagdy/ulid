@@ -49,27 +49,33 @@ using u64 = uint64_t;
 
 namespace {
 
-u64 rng_seed()
+// splitmix64. Spreads close inputs far apart.
+u64 mix(u64 value)
 {
-    const auto now = std::chrono::steady_clock::now();
-    const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch());
-    return millis.count();
+    value += 0x9E3779B97F4A7C15ULL;
+    value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    value = (value ^ (value >> 27)) * 0x94D049BB133111EBULL;
+    return value ^ (value >> 31);
 }
 
-// xorshift64*
-std::atomic<u64> state{rng_seed()};
+// Each thread gets its own seed. The counter keeps seeds apart when threads start together.
+u64 rng_seed()
+{
+    static std::atomic<u64> counter{0};
+    const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+    const u64 seed = mix(static_cast<u64>(now) ^ mix(counter.fetch_add(1, std::memory_order_relaxed)));
+    // xorshift dies on zero.
+    return seed != 0 ? seed : 1;
+}
+
+// xorshift64*. One state per thread. No sharing, no contention.
 u64 rng()
 {
-    u64 expected = state.load(std::memory_order_relaxed);
-    u64 number;
-    do {
-        number = expected;
-        number ^= number >> 12;
-        number ^= number << 25;
-        number ^= number >> 27;
-    } while (!state.compare_exchange_weak(expected, number, std::memory_order_relaxed));
-
-    return number * 0x2545F4914F6CDD1DULL;
+    thread_local u64 state = rng_seed();
+    state ^= state >> 12;
+    state ^= state << 25;
+    state ^= state >> 27;
+    return state * 0x2545F4914F6CDD1DULL;
 }
 
 void ulid_create(u8* ulid_buffer)
