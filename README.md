@@ -8,7 +8,9 @@ Lightweight [`ulid`](https://github.com/ulid/spec) implementation in C++ suitabl
 1. No dynamic allocations, unless you ask for a `std::string`
 1. No C++ Exceptions
 1. Thread-safe and lock-free: each thread has its own random number generator, so generation scales with threads
-1. Fast: 58 million ULIDs per second per thread on Linux with a 1000 Hz kernel, measured on a MacBook Pro M1 Max
+1. Sortable: each thread's ULIDs are strictly increasing, even within the same millisecond, as the
+   [spec](https://github.com/ulid/spec#monotonicity) describes
+1. Fast: over 70 million ULIDs per second per thread on Linux with a 1000 Hz kernel, measured on a MacBook Pro M1 Max
 1. Generates ULIDs faster than Rust's [`ulid`](https://crates.io/crates/ulid) crate (see [Performance](#performance))
 
 ## Installation
@@ -69,39 +71,39 @@ Decode a ULID string back to bytes:
 
 ## Performance
 
-Compared with [`ulid-c`](https://github.com/skeeto/ulid-c) and Rust's [`ulid`](https://crates.io/crates/ulid) 3.0.0.
+Compared with Rust's [`ulid`](https://crates.io/crates/ulid) 3.0.0, in both of its modes. `Generator` increments within
+the same millisecond, as libulid does. `Ulid::generate()` draws fresh random bits every time.
 Nanoseconds per operation, lower is better. Bold marks the fastest, including ties within 3%.
 
 **Linux, GCC 14**
 
-| Operation                     | libulid | ulid-c (relaxed) | Rust `ulid` |
-|-------------------------------|--------:|-----------------:|------------:|
-| Generate into a buffer        |  **17** |               32 |          45 |
-| Generate, 4 threads           | **4.8** |              8.5 |          12 |
-| Encode into a buffer          | **5.4** |              8.6 |         8.1 |
-| Decode a valid string         | **9.0** |               16 |         9.7 |
-| Reject, bad last character    | **6.5** |               10 |         9.9 |
-| Reject, bad second character  | **1.6** |          **1.6** |     **1.6** |
+| Operation                     | libulid | Rust `Generator` | Rust `Ulid::generate()` |
+|-------------------------------|--------:|-----------------:|------------------------:|
+| Generate into a buffer        |  **12** |               35 |                      44 |
+| Generate, 4 threads           | **3.2** |              9.4 |                      12 |
+| Encode into a buffer          | **5.4** |              8.1 |                     8.1 |
+| Decode a valid string         | **9.0** |              9.7 |                     9.7 |
+| Reject, bad last character    | **6.5** |              9.9 |                     9.9 |
+| Reject, bad second character  | **1.6** |          **1.6** |                 **1.6** |
 
-Setup: 4-CPU arm64 Docker VM on a MacBook Pro M1 Max, December 2026. One harness timed all three libraries: C and C++
-at `-O3`, Rust with the default release profile (rustc 1.100), no link-time optimization. Each figure is the median of
-41 trials, averaged over two runs. Threaded rows are wall time per ULID.
+Encoding and decoding don't depend on the mode, so both Rust columns show the same figure.
+
+Setup: 4-CPU arm64 Docker VM on a MacBook Pro M1 Max, December 2026. C++ at `-O3`, Rust with the default release profile
+(rustc 1.100), no link-time optimization. Each figure is the median of 41 trials, averaged over repeated runs. Threaded
+rows are wall time per ULID.
 
 Results depend on the platform:
 
-- **Kernel tick:** the kernel here ticked at 1000 Hz. On kernels with a slower tick, libulid switches to a more precise
-  clock to keep timestamps accurate, and generating takes about 40 ns, behind ulid-c.
-- **Compiler:** with clang 15, decoding a valid string takes libulid 10.7 ns, behind Rust's 9.7. Rejecting a bad last
-  character takes 12 ns, behind ulid-c's 5.8.
-- **macOS:** generating takes 28 ns.
+- **Kernel tick:** most of the lead in generating comes from reading a cheaper clock, which libulid uses only when the
+  kernel ticks at 1000 Hz or faster, as it did here. On slower kernels it switches to a more precise clock to keep
+  timestamps accurate. Generating then takes about 33 ns, just ahead of `Generator`.
+- **Compiler:** with clang 15, decoding a valid string takes libulid 10.7 ns, behind Rust's 9.7.
+- **macOS:** generating takes 24 ns.
 
 The libraries don't all do the same work:
 
-- **Sort order:** all three columns draw fresh random bits for every ULID, so ULIDs from the same millisecond are in no
-  particular order. ulid-c's default mode and Rust's `Generator` instead increment the previous ULID within the same
-  millisecond, which keeps them in order. libulid has no such mode, so the table leaves it out. ulid-c generates faster
-  that way: 13 ns.
+- **Sort order:** libulid and `Generator` keep ULIDs from the same millisecond in order: per thread in libulid, per
+  generator in Rust. `Ulid::generate()` leaves them in no particular order.
 - **Randomness:** libulid uses xorshift64\*, which is fast but predictable. Don't use its ULIDs where they must be hard
-  to guess.
-- **Validation:** libulid and ulid-c reject strings that overflow 128 bits, as the spec requires. The Rust crate accepts
-  them.
+  to guess. Rust's crate uses a cryptographic generator by default.
+- **Validation:** libulid rejects strings that overflow 128 bits, as the spec requires. The Rust crate accepts them.

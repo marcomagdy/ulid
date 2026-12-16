@@ -39,7 +39,6 @@
 #include <string_view>
 
 using u8 = uint8_t;
-using u32 = uint32_t;
 using u64 = uint64_t;
 
 // Apple clang ignores __restrict. It honors __restrict__.
@@ -87,22 +86,25 @@ constexpr std::size_t CACHE_LINE_SIZE = std::hardware_destructive_interference_s
 constexpr std::size_t CACHE_LINE_SIZE = 128;
 #endif
 
-// Fills whole cache lines. macOS packs small thread-locals from different threads next to
-// each other, and the resulting false sharing kills scaling.
-struct alignas(CACHE_LINE_SIZE) rng_state {
-    u64 value;
-};
-
-// xorshift64*. One state per thread. No sharing, no contention.
-u64 rng()
+// xorshift64*
+u64 rng(u64& state)
 {
-    thread_local rng_state slot{rng_seed()};
-    u64& state = slot.value;
     state ^= state >> 12;
     state ^= state << 25;
     state ^= state >> 27;
     return state * 0x2545F4914F6CDD1DULL;
 }
+
+// One per thread. No sharing, no contention.
+// Fills whole cache lines. macOS packs small thread-locals from different threads next to
+// each other, and the resulting false sharing kills scaling.
+struct alignas(CACHE_LINE_SIZE) generator_state {
+    u64 rng_state = rng_seed();
+    // The last ULID generated, as a 128-bit number: 48 bits of timestamp, then 80 random bits.
+    // The random bits start out random in case the clock reads zero, as it can without an RTC.
+    u64 high = rng(rng_state) >> 48;
+    u64 low = rng(rng_state);
+};
 
 // <ctime> provides the POSIX clock API, but clang-tidy wants the private glibc headers.
 // NOLINTBEGIN(misc-include-cleaner)
@@ -134,30 +136,33 @@ u64 timestamp_ms()
 }
 // NOLINTEND(misc-include-cleaner)
 
+void store_big_endian(u64 value, u8* output)
+{
+    for (int i = 0; i < 8; ++i) {
+        output[i] = static_cast<u8>(value >> (56 - 8 * i));
+    }
+}
+
+// Each ULID is greater than the thread's previous one.
 void ulid_create(u8* ulid_buffer)
 {
+    thread_local generator_state state;
     const u64 timestamp = timestamp_ms();
 
-    ulid_buffer[0] = timestamp >> 40;
-    ulid_buffer[1] = timestamp >> 32;
-    ulid_buffer[2] = timestamp >> 24;
-    ulid_buffer[3] = timestamp >> 16;
-    ulid_buffer[4] = timestamp >> 8;
-    ulid_buffer[5] = timestamp >> 0;
+    if (timestamp > state.high >> 16) {
+        state.high = timestamp << 16 | rng(state.rng_state) >> 48;
+        state.low = rng(state.rng_state);
+    }
+    else {
+        // Same millisecond, or the clock went backwards: increment the previous ULID.
+        // If the random bits overflow, the carry moves the timestamp 1 ms ahead. The spec would
+        // fail here, but the API can't report failure, and this keeps the order.
+        ++state.low;
+        state.high += state.low == 0 ? 1 : 0;
+    }
 
-    u32 num = rng();
-    ulid_buffer[6] = num >> 24;
-    ulid_buffer[7] = num >> 16;
-    ulid_buffer[8] = num >> 8;
-    ulid_buffer[9] = num;
-    num = rng();
-    ulid_buffer[10] = num >> 24;
-    ulid_buffer[11] = num >> 16;
-    ulid_buffer[12] = num >> 8;
-    ulid_buffer[13] = num >> 0;
-    num = rng();
-    ulid_buffer[14] = num >> 8;
-    ulid_buffer[15] = num;
+    store_big_endian(state.high, ulid_buffer);
+    store_big_endian(state.low, ulid_buffer + 8);
 }
 
 void ulid_create(u8* ULID_RESTRICT ulid_buffer, const u8 (&entropy)[10])
@@ -229,13 +234,6 @@ constexpr std::array<u8, 256> make_decode_table()
 }
 
 constexpr std::array<u8, 256> DECODE_TABLE = make_decode_table();
-
-void store_big_endian(u64 value, u8* output)
-{
-    for (int i = 0; i < 8; ++i) {
-        output[i] = static_cast<u8>(value >> (56 - 8 * i));
-    }
-}
 
 // Validate and decode in one pass. False at the first bad char; output is then untouched.
 bool ulid_decode(std::string_view ulid_data, u8* output)
