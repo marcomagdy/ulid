@@ -104,6 +104,8 @@ u64 rng()
     return state * 0x2545F4914F6CDD1DULL;
 }
 
+// <ctime> provides the POSIX clock API, but clang-tidy wants the private glibc headers.
+// NOLINTBEGIN(misc-include-cleaner)
 #ifdef CLOCK_REALTIME_COARSE
 clockid_t pick_clock()
 {
@@ -130,6 +132,7 @@ u64 timestamp_ms()
     using namespace std::chrono;
     return static_cast<u64>(duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count());
 }
+// NOLINTEND(misc-include-cleaner)
 
 void ulid_create(u8* ulid_buffer)
 {
