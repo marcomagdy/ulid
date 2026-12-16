@@ -4,10 +4,13 @@
 #include "ulid.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cstddef>
 #include <functional>
 #include <optional>
 #include <random>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -144,4 +147,36 @@ TEST_CASE("Threads started together generate distinct ULIDs")
     }
     std::sort(all_ulids.begin(), all_ulids.end());
     REQUIRE(std::adjacent_find(all_ulids.begin(), all_ulids.end()) == all_ulids.end());
+}
+
+TEST_CASE("Characters outside the base32 alphabet do not parse")
+{
+    // Neighbours of the valid ranges, the old table's out-of-bounds range, and high bytes.
+    const std::vector<char> bad_chars = {' ',    '/',    ':', '@', '[', '`', '{', '~', '\0', '\x7f',
+                                         '\x80', '\xff', 'I', 'L', 'O', 'U', 'i', 'l', 'o',  'u'};
+    const std::string valid = "01GFBZE3YBBJX1DVTM13EXZ2X6";
+    REQUIRE(ulid::from_str(valid) != std::nullopt);
+    for (const char bad : bad_chars) {
+        for (const std::size_t pos : {std::size_t{0}, std::size_t{13}, std::size_t{25}}) {
+            std::string candidate = valid;
+            candidate[pos] = bad;
+            CHECK(ulid::from_str(candidate) == std::nullopt);
+        }
+    }
+}
+
+TEST_CASE("Every base32 character decodes to its value, in either case")
+{
+    const std::string_view alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    // The last char holds the low 5 bits of the final byte.
+    char candidate[] = "0000000000000000000000000_";
+    for (std::size_t value = 0; value < alphabet.size(); ++value) {
+        const char upper = alphabet[value];
+        const char lower = static_cast<char>(std::tolower(static_cast<unsigned char>(upper)));
+        for (const char letter : {upper, lower}) {
+            candidate[25] = letter;
+            const auto parsed = ulid::from_str(candidate);
+            CHECK((parsed.has_value() && parsed->bits[15] == value));
+        }
+    }
 }

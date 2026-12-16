@@ -27,7 +27,7 @@
 
 #include "ulid.h"
 
-#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -155,58 +155,57 @@ void ulid_encode(const u8* ULID_RESTRICT ulid_data, u8* output)
     }
 }
 
-constexpr u8 decode_char(char character)
+constexpr u8 INVALID_CHAR = 0xFF;
+
+// Crockford's base32, either case. I, L, O and U are invalid.
+// One entry per byte, so any char indexes safely.
+constexpr std::array<u8, 256> make_decode_table()
 {
-    // Table for decoding uppercase and lowercase base32 characters excluding I, L, O, U (i.e. Crockford's base32).
-    // Other characters will decode to 0xff.
-
-    // clang-format off
-    constexpr u8 lookup[75] = {
-        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
-        0x08, 0x09, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-        0xFF, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10,
-        0x11, 0xFF, 0x12, 0x13, 0xFF, 0x14, 0x15, 0xFF,
-        0x16, 0x17, 0x18, 0x19, 0x1A, 0xFF, 0x1B, 0x1C,
-        0x1D, 0x1E, 0x1F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-        0xFF, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10,
-        0x11, 0xFF, 0x12, 0x13, 0xFF, 0x14, 0x15, 0xFF,
-        0x16, 0x17, 0x18, 0x19, 0x1A, 0xFF, 0x1B, 0x1C,
-        0x1D, 0x1E, 0x1F,
-    };
-    // clang-format on
-    return lookup[character - '0'];
-}
-
-void ulid_decode(const char* ULID_RESTRICT ulid_data, u8* output)
-{
-    output[0] = decode_char(ulid_data[0]) << 5 | decode_char(ulid_data[1]);
-    ulid_data += 2;
-    output += 1;
-
-    for (int i = 0; i < 3; ++i) {
-        u8 decoded[8];
-        for (int j = 0; j < 8; ++j) {
-            decoded[j] = decode_char(ulid_data[j]);
-        }
-        output[0] = (decoded[0] << 3) | (decoded[1] >> 2);
-        output[1] = (decoded[1] << 6) | (decoded[2] << 1) | (decoded[3] >> 4);
-        output[2] = (decoded[3] << 4) | (decoded[4] >> 1);
-        output[3] = (decoded[4] << 7) | (decoded[5] << 2) | (decoded[6] >> 3);
-        output[4] = (decoded[6] << 5) | decoded[7];
-        output += 5;
-        ulid_data += 8;
+    constexpr char alphabet[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    std::array<u8, 256> table{};
+    for (auto& entry : table) {
+        entry = INVALID_CHAR;
     }
+    for (u8 value = 0; value < 32; ++value) {
+        const auto upper = static_cast<u8>(alphabet[value]);
+        table[upper] = value;
+        if (upper >= 'A') {
+            table[upper | 0x20] = value; // lowercase
+        }
+    }
+    return table;
 }
 
-bool validate(std::string_view data)
+constexpr std::array<u8, 256> DECODE_TABLE = make_decode_table();
+
+// Validate and decode in one pass. False on any bad char; output is then garbage.
+bool ulid_decode(std::string_view ulid_data, u8* output)
 {
-    if (data.size() != 26) {
+    u8 decoded[26];
+    u8 seen = 0;
+    for (int i = 0; i < 26; ++i) {
+        decoded[i] = DECODE_TABLE[static_cast<u8>(ulid_data[i])];
+        seen |= decoded[i];
+    }
+    // Valid values fit in 5 bits. INVALID_CHAR sets the top 3.
+    if (seen & 0xE0) {
         return false;
     }
 
-    auto is_decodable = [](char letter) { return decode_char(letter) != 0xff; };
+    output[0] = decoded[0] << 5 | decoded[1];
+    const u8* group = decoded + 2;
+    output += 1;
 
-    return std::all_of(data.begin(), data.end(), is_decodable);
+    for (int i = 0; i < 3; ++i) {
+        output[0] = (group[0] << 3) | (group[1] >> 2);
+        output[1] = (group[1] << 6) | (group[2] << 1) | (group[3] >> 4);
+        output[2] = (group[3] << 4) | (group[4] >> 1);
+        output[3] = (group[4] << 7) | (group[5] << 2) | (group[6] >> 3);
+        output[4] = (group[6] << 5) | group[7];
+        output += 5;
+        group += 8;
+    }
+    return true;
 }
 
 } // namespace
@@ -244,14 +243,14 @@ void generate(char (&output)[27])
 
 std::optional<ulid_t> from_str(std::string_view ulid_string)
 {
-    if (!validate(ulid_string)) {
+    if (ulid_string.size() != 26) {
         return std::nullopt;
     }
 
     ulid_t out;
-    u8* out_ptr = out.bits;
-    const auto* data = ulid_string.data();
-    ulid_decode(data, out_ptr);
+    if (!ulid_decode(ulid_string, out.bits)) {
+        return std::nullopt;
+    }
     return out;
 }
 } // namespace ulid

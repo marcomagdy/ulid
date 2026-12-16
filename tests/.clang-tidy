@@ -1,0 +1,5 @@
+---
+# doctest's CHECK inside loops trips a false leak report in doctest.h.
+InheritParentConfig: true
+Checks: '-clang-analyzer-cplusplus.NewDeleteLeaks'
+...
